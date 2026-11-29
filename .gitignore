@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+data/
+data-smoke/
+data-*/
+.DS_Store
