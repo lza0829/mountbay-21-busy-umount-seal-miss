@@ -21,6 +21,13 @@ E_CONCURRENT_BUSY = "uat.success_only.concurrent_busy_interrupt"
 
 E_TICKET_LOCKED = "uat.success_only.ticket_locked"
 
+# 硬约束〔21〕：卸写与封印补登同票。以下两码只在「同票卸封臂」出现。
+E_SEAL_COMMIT = "uat.success_only.seal_commit_failed"
+
+E_SEAL_MISSING = "忙点卸封缺失"
+
+E_SEALED_UNMOUNTED = "uat.success_only.sealed_unmounted"
+
 
 码说明 = {
     E_NOT_MOUNTED: "挂载非已挂，不能开卸载票",
@@ -29,4 +36,7 @@ E_TICKET_LOCKED = "uat.success_only.ticket_locked"
     E_MARK_UMOUNTED: "同票改已卸失败，整票回滚到点卸前水位",
     E_CONCURRENT_BUSY: "并发再占忙打断卸载，整票回滚到点卸前水位",
     E_TICKET_LOCKED: "该挂载已有卸载票在途，拒绝并发卸载",
+    E_SEAL_COMMIT: "封印补登失败，整票回滚到点卸前水位（卸写与封印同票失败闭）",
+    E_SEAL_MISSING: "已卸无封印证据，禁止恢复可占态",
+    E_SEALED_UNMOUNTED: "已卸并留有封印，封印未消化前禁止再占忙",
 }

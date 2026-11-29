@@ -84,6 +84,7 @@ export default function 忙点半截卸载() {
             <option value="clear_busy_fail">clear_busy_fail（清忙失败）</option>
             <option value="mark_unmounted_fail">mark_unmounted_fail（改已卸失败）</option>
             <option value="concurrent_busy">concurrent_busy（并发再占忙）</option>
+            <option value="seal_fail">seal_fail（封印补登失败·卸封同票回滚）</option>
           </select>
         </label>
       </div>
@@ -101,14 +102,16 @@ export default function 忙点半截卸载() {
 
       <h3>挂载账（状态徽标与占用数同源，不得各说各话）</h3>
       <table className="表">
-        <thead><tr><th>挂载号</th><th>名空间入口</th><th>挂载状态</th><th>占用忙点数</th><th>最近尝试号</th><th>操作</th></tr></thead>
+        <thead><tr><th>挂载号</th><th>名空间入口</th><th>挂载状态</th><th>占用忙点数</th><th>最近尝试号</th><th>卸封</th><th>集合摘要</th><th>操作</th></tr></thead>
         <tbody>
           {mounts.map((m) => (
             <tr key={m.挂载号}>
               <td className="path">{m.挂载号}</td>
               <td className="path"><Link className="链钮" to="/名空间册">{m.名空间键}</Link></td>
               <td>
-                <span className={m.状态 === "已挂" ? "徽 挂" : "徽 卸"}>{m.状态}</span>
+                <span className={m.状态 === "已挂" ? "徽 挂" : (m.缺口 ? "徽 缺" : "徽 卸")}>
+                  {m.状态}
+                </span>
               </td>
               <td>{m.占用忙点数}</td>
               <td className="path">
@@ -116,6 +119,14 @@ export default function 忙点半截卸载() {
                   <button className="链钮" onClick={() => 点尝试号(m.最近尝试号)}>{m.最近尝试号}</button>
                 ) : "—"}
               </td>
+              <td className="静">
+                {m.状态 === "已挂"
+                  ? "—"
+                  : m.缺口
+                    ? <span className="bad">忙点卸封缺失</span>
+                    : (m.封印有无 ? "有封印" : "—")}
+              </td>
+              <td className="path">{m.集合摘要 || "—"}</td>
               <td className="行">
                 <button onClick={() => 占(m.挂载号)} disabled={m.状态 !== "已挂"}>占忙</button>
                 <button className="主钮" onClick={() => 开票(m.挂载号)} disabled={m.状态 !== "已挂"}>开卸载票</button>
@@ -128,7 +139,7 @@ export default function 忙点半截卸载() {
       <h3>卸载尝试账（尝试号 / 回滚水位）</h3>
       <table className="表">
         <thead>
-          <tr><th>尝试号</th><th>挂载号</th><th>政策</th><th>结果</th><th>回滚否</th><th>夹具锁</th><th>点卸前水位</th><th>回滚水位</th><th>失败码</th><th></th></tr>
+          <tr><th>尝试号</th><th>挂载号</th><th>政策</th><th>结果</th><th>回滚否</th><th>夹具锁</th><th>点卸前水位</th><th>回滚水位</th><th>封印号</th><th>失败码</th><th></th></tr>
         </thead>
         <tbody>
           {tickets.map((t) => (
@@ -141,6 +152,7 @@ export default function 忙点半截卸载() {
               <td className="path">{t.锁名 || "—"}</td>
               <td className="静">{t.点卸前挂载状态} / 占用 {t.点卸前占用忙点数}</td>
               <td className="静">{t.回滚挂载状态 || "—"} / 占用 {t.回滚占用忙点数}</td>
+              <td className="path">{t.封印号 || "—"}</td>
               <td className="path">{t.失败码 || "—"}</td>
               <td><button className="链钮" onClick={() => 点尝试号(t.尝试号)}>核对口</button></td>
             </tr>
@@ -162,6 +174,21 @@ export default function 忙点半截卸载() {
             点卸前水位：{detail.点卸前.挂载状态} / 占用 {detail.点卸前.占用忙点数}　·
             回滚水位：{detail.回滚水位.挂载状态 || "—"} / 占用 {detail.回滚水位.占用忙点数}
           </p>
+          {detail.卸封 && (
+            <p className="静 卸封行">
+              卸封：
+              {detail.卸封.缺口 ? (
+                <span className="bad">忙点卸封缺失 · 已卸灯已灭</span>
+              ) : detail.卸封.封印有无 ? (
+                <span className="ok">有封印 {detail.卸封.封印号} · 已卸灯{detail.卸封.已卸灯 ? "亮" : "灭"}</span>
+              ) : (
+                <span className="静">无（已挂）</span>
+              )}
+              　· 集合摘要 <code>{detail.卸封.集合摘要 || "空"}</code>
+              　· 核对位 <code>{detail.卸封.核对位}</code>
+              　<Link className="链钮" to="/忙点闸">回跳忙点页</Link>
+            </p>
+          )}
           {detail.失败码 && <p className="bad">失败码：{detail.失败码}</p>}
         </div>
       )}

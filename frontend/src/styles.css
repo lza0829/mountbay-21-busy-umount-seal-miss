@@ -170,6 +170,11 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .徽.挂 { color: var(--foam); background: rgba(61, 184, 160, 0.16); border-color: rgba(61, 184, 160, 0.45); }
 .徽.卸 { color: var(--mute); background: rgba(122, 144, 136, 0.14); border-color: var(--line); }
+/* 已卸却缺封印：灯灭，且显式标注缺口，绝不冒充绿 */
+.徽.缺 { color: var(--bad); background: rgba(224, 112, 96, 0.14); border-color: rgba(224, 112, 96, 0.5); }
+.页脚 { margin-top: 1rem; }
+.卸封行 { border-top: 1px dashed var(--line); padding-top: 0.5rem; }
+.聚焦行 { outline: 1px solid rgba(61, 184, 160, 0.55); }
 .链钮 {
   background: none;
   border: none;

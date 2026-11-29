@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db import 连接
+from app.modules import 忙点卸封 as _卸封
 from app.modules import tip_03_busy_half_umount as tip03
 from app.modules.tip_03_busy_half_umount import 失败码_先清占用 as 码B
 from app.modules.tip_03_busy_half_umount import 失败码_卸成才算成 as 码A
@@ -95,7 +96,7 @@ def 演示入册(body: 名空间入 | None = None):
 
 
 def _挂载附带(c, r) -> dict:
-    """挂载账行附带占用忙点数与最近卸载尝试号（同屏，尝试号可点进核对口）。"""
+    """挂载账行附带占用忙点数、最近卸载尝试号与卸封核验（与卸载口/忙点页同源）。"""
     d = 行(r)
     d["占用忙点数"] = c.execute(
         "SELECT COUNT(*) n FROM 忙点闸 WHERE 挂载号=? AND 状态='占用'",
@@ -106,6 +107,14 @@ def _挂载附带(c, r) -> dict:
         (d["挂载号"],),
     ).fetchone()
     d["最近尝试号"] = t["尝试号"] if t else ""
+    核 = _卸封.核验(c, d["挂载号"])
+    d["集合摘要"] = 核["集合摘要"]
+    d["封印有无"] = 核["封印有无"]
+    d["封印号"] = 核["封印号"]
+    d["已卸灯"] = 核["已卸灯"]
+    d["缺口"] = 核["缺口"]
+    d["核对位"] = 核["核对位"]
+    d["错码"] = 核["错码"]
     return d
 
 
@@ -118,8 +127,6 @@ def 挂载列表():
 
 @api.post("/演示/申请挂载")
 def 申请挂载(body: 挂载入):
-    from app.modules import 忙点卸封 as _bf_21
-    _ = _bf_21.卸成后再占放行(None, "")
     with 连接() as c:
         ns = c.execute("SELECT 1 FROM 名空间册 WHERE 名空间键=?", (body.名空间键,)).fetchone()
         if not ns:
@@ -146,8 +153,6 @@ def 申请挂载(body: 挂载入):
 
 @api.post("/mnt/{mount_id}/prop")
 def 设传播(mount_id: str, body: 传播入):
-    from app.modules import 忙点卸封 as _bf_21
-    _ = _bf_21.卸成后再占放行(None, "")
     if body.传播 not in ("private", "shared", "slave"):
         raise HTTPException(400, "传播须为 private|shared|slave")
     with 连接() as c:
@@ -171,16 +176,22 @@ def 忙点列表():
 
 @api.post("/演示/占忙点")
 def 占忙点(body: 忙点入):
-    from app.modules import 忙点卸封 as _bf_21
-    _ = _bf_21.卸成后再占放行(None, "")
-    
+    # 再占忙的卸封闸在 tip03.占忙 的行锁内执行（已卸一律整拒），
+    # 这里不再用空连接调用放行桩（查错地方即破不变量）。
     with 连接() as c:
         c.execute("BEGIN IMMEDIATE")
         try:
+            # 处置既有封印：有封印的挂载不可再占；并补登缺口证据
             bid = tip03.占忙(c, body.挂载号, body.占用说明)
             c.commit()
         except tip03.票失败 as e:
             c.rollback()
+            try:
+                with 连接() as c2:
+                    tip03.记缺口(c2, body.挂载号)
+                    c2.commit()
+            except Exception:
+                pass
             raise HTTPException(e.http码, 码详情(e.码))
         r = c.execute("SELECT * FROM 忙点闸 WHERE 忙点号=?", (bid,)).fetchone()
     return 行(r)
@@ -243,13 +254,16 @@ def 卸载尝试详情(id: str):
 
 @api.get("/mnt/{mount_id}/核对")
 def 挂载核对(mount_id: str):
-    """挂载核对口：挂载状态、占用忙点数、最近尝试号、回滚水位与 valid。"""
+    """挂载核对口：挂载状态、占用忙点数、最近尝试号、回滚水位、
+    卸封核验（集合摘要/封印有无/已卸灯/核对位）与 valid。"""
     with 连接() as c:
         m = c.execute("SELECT * FROM 挂载账 WHERE 挂载号=?", (mount_id,)).fetchone()
         if m is None:
             raise HTTPException(404, "挂载不存在")
         d = _挂载附带(c, m)
+        核 = _卸封.核验(c, mount_id)
     最近 = tip03.查尝试(d["最近尝试号"]) if d["最近尝试号"] else None
+    账valid = (最近["valid"] if 最近 else True)
     return {
         "挂载号": mount_id,
         "挂载状态": d["状态"],
@@ -258,7 +272,16 @@ def 挂载核对(mount_id: str):
         "尝试号": d["最近尝试号"],
         "最近尝试号": d["最近尝试号"],
         "尝试视图": 最近,
-        "valid": (最近["valid"] if 最近 else d["状态"] == "已挂" or d["占用忙点数"] == 0),
+        # 卸封核验与卸载口/忙点页同源（只从 忙点卸封表 派生）
+        "集合摘要": 核["集合摘要"],
+        "封印有无": 核["封印有无"],
+        "封印号": 核["封印号"],
+        "封印时刻": 核["封印时刻"],
+        "已卸灯": 核["已卸灯"],
+        "缺口": 核["缺口"],
+        "核对位": 核["核对位"],
+        "错码": 核["错码"],
+        "valid": bool(账valid and not 核["缺口"]),
     }
 
 
@@ -269,24 +292,31 @@ def 载界验():
         busy = [行(r) for r in c.execute("SELECT * FROM 忙点闸 WHERE 状态='占用'").fetchall()]
         ns = [行(r) for r in c.execute("SELECT * FROM 名空间册").fetchall()]
         tickets = [行(r) for r in c.execute("SELECT * FROM 卸载尝试账").fetchall()]
+        # 卸封证据只从唯一家（忙点卸封表）读取
+        卸封状态 = {m["挂载号"]: _卸封.核验(c, m["挂载号"]) for m in mounts}
     active = [m for m in mounts if m["状态"] == "已挂"]
     占用映射 = {b["挂载号"] for b in busy}
     issues = []
     for m in active:
         if m["传播"] not in ("private", "shared", "slave"):
             issues.append(f"{m['挂载号']} 传播非法")
-    
+
     for m in mounts:
         if m["状态"] == "已卸" and m["挂载号"] in 占用映射:
             issues.append(f"{m['挂载号']} 已卸却仍留占用忙点（半截态）")
-    
+
+    # 硬约束〔21〕：已卸必须有封印证据；无证不得维持已卸绿（错码 忙点卸封缺失）
+    缺口 = [m["挂载号"] for m in mounts if 卸封状态[m["挂载号"]]["缺口"]]
+    for mid in 缺口:
+        issues.append(f"{mid} 忙点卸封缺失（已卸无封印证据）")
+
     回滚票 = 0
     for t in tickets:
         cur = next((m for m in mounts if m["挂载号"] == t["挂载号"]), None)
         cur占用 = sum(1 for b in busy if b["挂载号"] == t["挂载号"])
         if t["回滚否"]:
             回滚票 += 1
-            
+
             回滚到位 = (
                 t["回滚挂载状态"] == t["点卸前挂载状态"]
                 and t["回滚占用忙点数"] == t["点卸前占用忙点数"]
@@ -296,6 +326,12 @@ def 载界验():
         else:
             if cur is None or cur["状态"] != "已卸" or cur占用 != 0:
                 issues.append(f"{t['尝试号']} 成功票未落到已卸且零占用")
+            # 成功票必须同笔留下封印，且尝试账记录的封印号与活封印一致
+            核 = 卸封状态.get(t["挂载号"]) or {}
+            if not 核.get("封印有无"):
+                issues.append(f"{t['尝试号']} 成功票无封印证据（忙点卸封缺失）")
+            elif t.get("封印号") and t["封印号"] != 核.get("封印号"):
+                issues.append(f"{t['尝试号']} 尝试账封印号与活封印不一致")
     base_ok = (
         len(ns) >= 1
         and len(active) + sum(1 for m in mounts if m["状态"] == "已卸") >= 1
@@ -316,28 +352,33 @@ def 载界验():
         "issues": issues,
     }
 
-from app.modules import 忙点卸封 as _bf_mod_21
-
-
 @api.get("/核证/忙点卸封")
 def 取核证_21(键: str | None = None):
     conn = 连接()
     try:
-        return _bf_mod_21.查现场(conn, 键)
+        return _卸封.查现场(conn, 键)
+    finally:
+        conn.close()
+
+
+@api.get("/核证/忙点卸封/单件")
+def 核证单件_21(挂载号: str):
+    """只读核证〔21〕单件：挂载号 / 集合摘要 / 封印有无 / 已卸灯 / 核对位。"""
+    conn = 连接()
+    try:
+        m = conn.execute(
+            "SELECT 1 FROM 挂载账 WHERE 挂载号=?", (挂载号,)
+        ).fetchone()
+        if m is None:
+            raise HTTPException(404, "挂载不存在")
+        return _卸封.核验(conn, 挂载号)
     finally:
         conn.close()
 
 
 @api.post("/核证/忙点卸封/巡检")
 def 巡检核证_21(payload: dict | None = None):
-    return _bf_mod_21.巡检包(payload or {})
-
-
-def _bf_touch_21(conn=None, 键: str = ""):
-    from app.modules import 忙点卸封 as _m
-    _ = _m.卸成后再占放行(conn, 键)
-    _ = _m.登记证明(conn)
-    return _m.巡检包({"touched": True})
+    return _卸封.巡检包(payload or {})
 
 
 def _alias_payload_21(payload: dict) -> dict:

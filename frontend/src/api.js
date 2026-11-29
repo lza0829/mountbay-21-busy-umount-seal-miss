@@ -13,3 +13,6 @@ export async function post(path, body) {
   if (!r.ok) throw new Error(await r.text());
   return r.json();
 }
+// 兼容别名：个别页面历史上用中文名导入
+export const 取 = get;
+export const 发 = post;
